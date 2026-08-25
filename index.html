@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <title>3D Leaky Bucket (Final)</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <style>
+    body { margin:0; overflow:hidden; background:#000; }
+    #ui {
+      position:absolute;
+      top:10px;
+      width:100%;
+      text-align:center;
+      color:white;
+      font-family:Arial;
+      white-space:pre-line;
+    }
+  </style>
+</head>
+<body>
+
+<div id="ui">Click to start</div>
+
+<script src="https://cdn.jsdelivr.net/npm/three@0.158/build/three.min.js"></script>
+
+<script>
+/* ================== SCENE ================== */
+let scene = new THREE.Scene();
+
+let camera = new THREE.PerspectiveCamera(
+  75, window.innerWidth/window.innerHeight, 0.1, 1000
+);
+camera.position.set(0,1.6,5);
+
+let renderer = new THREE.WebGLRenderer({antialias:true});
+renderer.setSize(window.innerWidth, window.innerHeight);
+document.body.appendChild(renderer.domElement);
+
+/* LIGHT */
+let light = new THREE.DirectionalLight(0xffffff, 1);
+light.position.set(5,10,5);
+scene.add(light);
+
+/* FLOOR */
+let floor = new THREE.Mesh(
+  new THREE.PlaneGeometry(50,50),
+  new THREE.MeshStandardMaterial({color:0x333333})
+);
+floor.rotation.x = -Math.PI/2;
+scene.add(floor);
+
+/* POOL */
+let pool = new THREE.Mesh(
+  new THREE.BoxGeometry(2,0.5,2),
+  new THREE.MeshStandardMaterial({color:0x0000ff})
+);
+pool.position.set(-5,0.25,0);
+scene.add(pool);
+
+/* BUCKET */
+let bucket = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.8,0.8,1,32),
+  new THREE.MeshStandardMaterial({color:0x8B4513})
+);
+bucket.position.set(5,0.5,0);
+scene.add(bucket);
+
+/* ===== BUCKET WATER VISUAL ===== */
+let bucketWaterMesh = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.75, 0.75, 1, 32),
+  new THREE.MeshStandardMaterial({
+    color: 0x3399ff,
+    transparent: true,
+    opacity: 0.7
+  })
+);
+bucketWaterMesh.position.y = 0;
+bucket.add(bucketWaterMesh);
+
+/* ================== CUP ================== */
+let cup = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.2,0.2,0.5,16,1,true),
+  new THREE.MeshStandardMaterial({color:0xffffff})
+);
+
+let cupWater = new THREE.Mesh(
+  new THREE.CylinderGeometry(0.18,0.18,0.4,16),
+  new THREE.MeshStandardMaterial({
+    color:0x3399ff,
+    transparent:true,
+    opacity:0.8
+  })
+);
+
+cupWater.position.y = -0.2;
+cup.add(cupWater);
+
+camera.add(cup);
+scene.add(camera);
+
+cup.position.set(0.4,-0.4,-0.8);
+
+/* ================== GAME STATE ================== */
+let bucketWater = 40;
+let bucketMax = 100;
+let leakRate = 0.05;
+
+let cupFill = 0;
+let cupCapacity = 20;
+
+let gameOver = false; // ✅ NEW
+
+/* ================== INPUT ================== */
+let keys = {};
+
+document.addEventListener("keydown", e => keys[e.key]=true);
+document.addEventListener("keyup", e => keys[e.key]=false);
+
+/* POINTER LOCK */
+document.body.addEventListener("click", () => {
+  document.body.requestPointerLock();
+});
+
+/* LOOK */
+document.addEventListener("mousemove", (e) => {
+  if (document.pointerLockElement === document.body && !gameOver) {
+    camera.rotation.y -= e.movementX * 0.002;
+  }
+});
+
+/* ================== INTERACTION ================== */
+document.addEventListener("click", interact);
+
+function interact() {
+  if (gameOver) return; // ✅ STOP interaction
+
+  let distPool = camera.position.distanceTo(pool.position);
+  let distBucket = camera.position.distanceTo(bucket.position);
+
+  if (distPool < 2) {
+    cupFill = 1;
+  }
+
+  if (distBucket < 2 && cupFill > 0) {
+    bucketWater += cupCapacity * cupFill;
+    cupFill = 0;
+  }
+}
+
+/* ================== LOOP ================== */
+function animate() {
+  requestAnimationFrame(animate);
+
+  if (gameOver) return; // ✅ STOP EVERYTHING
+
+  let moveSpeed = 0.08;
+
+  if (keys["w"]) {
+    let dir = new THREE.Vector3();
+    camera.getWorldDirection(dir);
+    dir.y = 0;
+    dir.normalize();
+    camera.position.add(dir.multiplyScalar(moveSpeed));
+  }
+
+  // Leak
+  bucketWater -= leakRate;
+
+  // Clamp
+  if (bucketWater > bucketMax) bucketWater = bucketMax;
+  if (bucketWater < 0) bucketWater = 0;
+
+  /* ===== CUP VISUAL ===== */
+  cupWater.scale.y = Math.max(0.01, cupFill);
+  cupWater.position.y = -0.2 + (cupFill * 0.2);
+
+  /* ===== BUCKET WATER VISUAL ===== */
+  let fillRatio = bucketWater / bucketMax;
+  fillRatio = Math.max(0, Math.min(1, fillRatio));
+
+  bucketWaterMesh.scale.y = fillRatio;
+  bucketWaterMesh.position.y = -0.5 + (fillRatio * 0.5);
+
+  let ui = document.getElementById("ui");
+
+  /* LOSE */
+  if (bucketWater <= 0) {
+    ui.innerText = "💀 You Lose";
+    gameOver = true;
+    return;
+  }
+
+  /* WIN */
+  if (bucketWater >= bucketMax) {
+    bucketWater = bucketMax;
+    ui.innerText = "🏆 Success! Bucket is Full!";
+    gameOver = true;
+    return;
+  }
+
+  ui.innerText =
+    "Bucket: " + Math.floor(bucketWater) + "/" + bucketMax +
+    "\nCup: " + (cupFill > 0 ? "Full" : "Empty");
+
+  renderer.render(scene, camera);
+}
+
+animate();
+
+/* RESIZE */
+window.addEventListener("resize", () => {
+  camera.aspect = window.innerWidth/window.innerHeight;
+  camera.updateProjectionMatrix();
+  renderer.setSize(window.innerWidth, window.innerHeight);
+});
+</script>
+
+</body>
+</html>
