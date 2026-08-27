@@ -1,10 +1,12 @@
 <!DOCTYPE html>
 <html>
 <head>
-  <title>3D Leaky Bucket (Final)</title>
+  <title>3D Leaky Bucket (Mobile + PC)</title>
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
+
   <style>
     body { margin:0; overflow:hidden; background:#000; }
+
     #ui {
       position:absolute;
       top:10px;
@@ -14,15 +16,43 @@
       font-family:Arial;
       white-space:pre-line;
     }
+
+    #mobileControls {
+      position:fixed;
+      bottom:20px;
+      width:100%;
+      text-align:center;
+      display:none;
+    }
+
+    #forwardBtn {
+      font-size:20px;
+      padding:15px 25px;
+      border:none;
+      border-radius:10px;
+      background:#ffffff33;
+      color:white;
+    }
   </style>
 </head>
+
 <body>
 
-<div id="ui">Click to start</div>
+<div id="ui">Click / Tap to Start</div>
+
+<div id="mobileControls">
+  <button id="forwardBtn">Move</button>
+</div>
 
 <script src="https://cdn.jsdelivr.net/npm/three@0.158/build/three.min.js"></script>
 
 <script>
+/* ================== DEVICE DETECT ================== */
+let isMobile = /Mobi|Android/i.test(navigator.userAgent);
+if (isMobile) {
+  document.getElementById("mobileControls").style.display = "block";
+}
+
 /* ================== SCENE ================== */
 let scene = new THREE.Scene();
 
@@ -64,7 +94,7 @@ let bucket = new THREE.Mesh(
 bucket.position.set(5,0.5,0);
 scene.add(bucket);
 
-/* ===== BUCKET WATER VISUAL ===== */
+/* BUCKET WATER */
 let bucketWaterMesh = new THREE.Mesh(
   new THREE.CylinderGeometry(0.75, 0.75, 1, 32),
   new THREE.MeshStandardMaterial({
@@ -107,31 +137,63 @@ let leakRate = 0.05;
 let cupFill = 0;
 let cupCapacity = 20;
 
-let gameOver = false; // ✅ NEW
+let gameOver = false;
 
 /* ================== INPUT ================== */
-let keys = {};
+let moveForward = false;
 
-document.addEventListener("keydown", e => keys[e.key]=true);
-document.addEventListener("keyup", e => keys[e.key]=false);
-
-/* POINTER LOCK */
-document.body.addEventListener("click", () => {
-  document.body.requestPointerLock();
+/* PC keyboard */
+document.addEventListener("keydown", e => {
+  if (e.key.toLowerCase() === "w") moveForward = true;
+});
+document.addEventListener("keyup", e => {
+  if (e.key.toLowerCase() === "w") moveForward = false;
 });
 
-/* LOOK */
+/* MOBILE BUTTON */
+let forwardBtn = document.getElementById("forwardBtn");
+forwardBtn.addEventListener("touchstart", () => moveForward = true);
+forwardBtn.addEventListener("touchend", () => moveForward = false);
+
+/* POINTER LOCK (PC) */
+document.body.addEventListener("click", () => {
+  if (!isMobile) document.body.requestPointerLock();
+});
+
+/* MOUSE LOOK */
 document.addEventListener("mousemove", (e) => {
   if (document.pointerLockElement === document.body && !gameOver) {
     camera.rotation.y -= e.movementX * 0.002;
   }
 });
 
+/* TOUCH LOOK */
+let touchX = null;
+
+document.addEventListener("touchstart", (e) => {
+  touchX = e.touches[0].clientX;
+});
+
+document.addEventListener("touchmove", (e) => {
+  if (touchX === null || gameOver) return;
+
+  let newX = e.touches[0].clientX;
+  let deltaX = newX - touchX;
+
+  camera.rotation.y -= deltaX * 0.005;
+  touchX = newX;
+});
+
+document.addEventListener("touchend", () => {
+  touchX = null;
+});
+
 /* ================== INTERACTION ================== */
 document.addEventListener("click", interact);
+document.addEventListener("touchstart", interact);
 
 function interact() {
-  if (gameOver) return; // ✅ STOP interaction
+  if (gameOver) return;
 
   let distPool = camera.position.distanceTo(pool.position);
   let distBucket = camera.position.distanceTo(bucket.position);
@@ -150,11 +212,11 @@ function interact() {
 function animate() {
   requestAnimationFrame(animate);
 
-  if (gameOver) return; // ✅ STOP EVERYTHING
+  if (gameOver) return;
 
   let moveSpeed = 0.08;
 
-  if (keys["w"]) {
+  if (moveForward) {
     let dir = new THREE.Vector3();
     camera.getWorldDirection(dir);
     dir.y = 0;
@@ -162,21 +224,18 @@ function animate() {
     camera.position.add(dir.multiplyScalar(moveSpeed));
   }
 
-  // Leak
+  /* Leak */
   bucketWater -= leakRate;
 
-  // Clamp
-  if (bucketWater > bucketMax) bucketWater = bucketMax;
-  if (bucketWater < 0) bucketWater = 0;
+  /* Clamp */
+  bucketWater = Math.max(0, Math.min(bucketMax, bucketWater));
 
-  /* ===== CUP VISUAL ===== */
+  /* CUP VISUAL */
   cupWater.scale.y = Math.max(0.01, cupFill);
   cupWater.position.y = -0.2 + (cupFill * 0.2);
 
-  /* ===== BUCKET WATER VISUAL ===== */
+  /* BUCKET VISUAL */
   let fillRatio = bucketWater / bucketMax;
-  fillRatio = Math.max(0, Math.min(1, fillRatio));
-
   bucketWaterMesh.scale.y = fillRatio;
   bucketWaterMesh.position.y = -0.5 + (fillRatio * 0.5);
 
@@ -191,7 +250,6 @@ function animate() {
 
   /* WIN */
   if (bucketWater >= bucketMax) {
-    bucketWater = bucketMax;
     ui.innerText = "🏆 Success! Bucket is Full!";
     gameOver = true;
     return;
@@ -206,7 +264,7 @@ function animate() {
 
 animate();
 
-/* RESIZE */
+/* ================== RESIZE ================== */
 window.addEventListener("resize", () => {
   camera.aspect = window.innerWidth/window.innerHeight;
   camera.updateProjectionMatrix();
