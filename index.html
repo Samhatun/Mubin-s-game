@@ -1,57 +1,130 @@
 <!DOCTYPE html>
 <html>
 <head>
-  <title>3D Leaky Bucket (Mobile + PC)</title>
-  <meta name="viewport" content="width=device-width, initial-scale=1.0">
-
+  <title>3D Leaky Bucket (Final)</title>
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <style>
-    body { margin:0; overflow:hidden; background:#000; }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    html, body {
+      margin:0; padding:0; overflow:hidden; background:#000;
+      touch-action: none; /* stop page scroll/zoom while playing */
+      -webkit-user-select:none; user-select:none;
+    }
+    canvas { display:block; touch-action:none; }
 
     #ui {
       position:absolute;
       top:10px;
-      width:100%;
+      left:0; right:0;
       text-align:center;
       color:white;
-      font-family:Arial;
+      font-family:Arial, sans-serif;
       white-space:pre-line;
+      pointer-events:none;
+      text-shadow: 0 1px 4px rgba(0,0,0,0.8);
+      font-size:18px;
+      z-index:5;
     }
 
-    #mobileControls {
-      position:fixed;
-      bottom:20px;
-      width:100%;
-      text-align:center;
+    #startOverlay {
+      position:absolute; inset:0;
+      display:flex; align-items:center; justify-content:center;
+      background:rgba(0,0,0,0.55);
+      color:white; font-family:Arial, sans-serif;
+      font-size:20px; text-align:center; padding:20px;
+      z-index:20;
+      cursor:pointer;
+    }
+
+    /* ===== Mobile touch controls ===== */
+    #touchControls {
+      position:absolute; inset:0;
+      z-index:10;
+      display:none; /* toggled on for touch devices */
+    }
+
+    #joystickZone {
+      position:absolute;
+      left:0; bottom:0;
+      width:45%; height:55%;
+      touch-action:none;
+    }
+
+    #joystickBase {
+      position:absolute;
+      width:110px; height:110px;
+      border-radius:50%;
+      background:rgba(255,255,255,0.12);
+      border:2px solid rgba(255,255,255,0.35);
       display:none;
     }
 
-    #forwardBtn {
-      font-size:20px;
-      padding:15px 25px;
-      border:none;
-      border-radius:10px;
-      background:#ffffff33;
+    #joystickStick {
+      position:absolute;
+      width:50px; height:50px;
+      border-radius:50%;
+      background:rgba(255,255,255,0.55);
+      left:30px; top:30px;
+      pointer-events:none;
+    }
+
+    #lookZone {
+      position:absolute;
+      right:0; bottom:0;
+      width:55%; height:100%;
+      touch-action:none;
+    }
+
+    #interactBtn {
+      position:absolute;
+      right:24px;
+      bottom:26%;
+      width:84px; height:84px;
+      border-radius:50%;
+      background:rgba(51,153,255,0.75);
+      border:2px solid rgba(255,255,255,0.6);
       color:white;
+      font-family:Arial, sans-serif;
+      font-size:14px;
+      font-weight:bold;
+      display:flex;
+      align-items:center;
+      justify-content:center;
+      text-align:center;
+      z-index:11;
+      touch-action:none;
     }
   </style>
 </head>
-
 <body>
 
-<div id="ui">Click / Tap to Start</div>
+<div id="ui">Tap / Click to start</div>
 
-<div id="mobileControls">
-  <button id="forwardBtn">Move</button>
+<div id="startOverlay">
+  <div>
+    Tap / Click to start<br><br>
+    <span style="font-size:15px; opacity:0.85;">
+      PC: WASD to move, mouse to look, click to fill/pour<br>
+      Mobile: left joystick to move, drag right side to look, tap the blue button to fill/pour
+    </span>
+  </div>
+</div>
+
+<div id="touchControls">
+  <div id="joystickZone">
+    <div id="joystickBase">
+      <div id="joystickStick"></div>
+    </div>
+  </div>
+  <div id="lookZone"></div>
+  <div id="interactBtn">FILL /<br>POUR</div>
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/three@0.158/build/three.min.js"></script>
 
 <script>
-/* ================== DEVICE DETECT ================== */
-let isMobile = /Mobi|Android/i.test(navigator.userAgent);
-if (isMobile) {
-  document.getElementById("mobileControls").style.display = "block";
-}
+/* ================== DEVICE DETECTION ================== */
+const isTouchDevice = ('ontouchstart' in window) || navigator.maxTouchPoints > 0;
 
 /* ================== SCENE ================== */
 let scene = new THREE.Scene();
@@ -69,6 +142,7 @@ document.body.appendChild(renderer.domElement);
 let light = new THREE.DirectionalLight(0xffffff, 1);
 light.position.set(5,10,5);
 scene.add(light);
+scene.add(new THREE.AmbientLight(0xffffff, 0.35));
 
 /* FLOOR */
 let floor = new THREE.Mesh(
@@ -94,7 +168,7 @@ let bucket = new THREE.Mesh(
 bucket.position.set(5,0.5,0);
 scene.add(bucket);
 
-/* BUCKET WATER */
+/* ===== BUCKET WATER VISUAL ===== */
 let bucketWaterMesh = new THREE.Mesh(
   new THREE.CylinderGeometry(0.75, 0.75, 1, 32),
   new THREE.MeshStandardMaterial({
@@ -109,7 +183,7 @@ bucket.add(bucketWaterMesh);
 /* ================== CUP ================== */
 let cup = new THREE.Mesh(
   new THREE.CylinderGeometry(0.2,0.2,0.5,16,1,true),
-  new THREE.MeshStandardMaterial({color:0xffffff})
+  new THREE.MeshStandardMaterial({color:0xffffff, side:THREE.DoubleSide})
 );
 
 let cupWater = new THREE.Mesh(
@@ -139,61 +213,167 @@ let cupCapacity = 20;
 
 let gameOver = false;
 
-/* ================== INPUT ================== */
-let moveForward = false;
+/* Camera look state (yaw + pitch), shared by mouse and touch */
+let yaw = 0;
+let pitch = 0;
+const PITCH_LIMIT = Math.PI/2 - 0.05;
 
-/* PC keyboard */
-document.addEventListener("keydown", e => {
-  if (e.key.toLowerCase() === "w") moveForward = true;
+/* ================== KEYBOARD INPUT (PC) ================== */
+let keys = {};
+
+document.addEventListener("keydown", e => keys[e.key.toLowerCase()]=true);
+document.addEventListener("keyup", e => keys[e.key.toLowerCase()]=false);
+
+/* ================== START / POINTER LOCK ================== */
+const startOverlay = document.getElementById("startOverlay");
+const touchControls = document.getElementById("touchControls");
+let started = false;
+
+function startGame() {
+  if (started) return;
+  started = true;
+  startOverlay.style.display = "none";
+
+  if (isTouchDevice) {
+    touchControls.style.display = "block";
+  } else {
+    document.body.requestPointerLock();
+  }
+}
+
+startOverlay.addEventListener("click", startGame);
+startOverlay.addEventListener("touchend", (e) => { e.preventDefault(); startGame(); });
+
+/* Desktop: clicking the game (once started) re-requests pointer lock if lost,
+   and also counts as an interact tap. */
+document.addEventListener("click", (e) => {
+  if (!started || isTouchDevice) return;
+  if (document.pointerLockElement !== document.body) {
+    document.body.requestPointerLock();
+    return;
+  }
+  interact();
 });
-document.addEventListener("keyup", e => {
-  if (e.key.toLowerCase() === "w") moveForward = false;
-});
 
-/* MOBILE BUTTON */
-let forwardBtn = document.getElementById("forwardBtn");
-forwardBtn.addEventListener("touchstart", () => moveForward = true);
-forwardBtn.addEventListener("touchend", () => moveForward = false);
-
-/* POINTER LOCK (PC) */
-document.body.addEventListener("click", () => {
-  if (!isMobile) document.body.requestPointerLock();
-});
-
-/* MOUSE LOOK */
+/* MOUSE LOOK (PC) */
 document.addEventListener("mousemove", (e) => {
   if (document.pointerLockElement === document.body && !gameOver) {
-    camera.rotation.y -= e.movementX * 0.002;
+    yaw -= e.movementX * 0.002;
+    pitch -= e.movementY * 0.002;
+    pitch = Math.max(-PITCH_LIMIT, Math.min(PITCH_LIMIT, pitch));
   }
 });
 
-/* TOUCH LOOK */
-let touchX = null;
+/* ================== TOUCH CONTROLS (MOBILE) ================== */
+let joyVector = {x:0, y:0}; // x: strafe, y: forward (-1..1)
+let joyActive = false;
+let joyTouchId = null;
+let joyOrigin = {x:0, y:0};
 
-document.addEventListener("touchstart", (e) => {
-  touchX = e.touches[0].clientX;
-});
+const joystickZone = document.getElementById("joystickZone");
+const joystickBase = document.getElementById("joystickBase");
+const joystickStick = document.getElementById("joystickStick");
+const lookZone = document.getElementById("lookZone");
+const interactBtn = document.getElementById("interactBtn");
 
-document.addEventListener("touchmove", (e) => {
-  if (touchX === null || gameOver) return;
+const JOY_RADIUS = 55; // matches half of joystickBase width
 
-  let newX = e.touches[0].clientX;
-  let deltaX = newX - touchX;
+joystickZone.addEventListener("touchstart", (e) => {
+  e.preventDefault();
+  if (joyTouchId !== null) return;
+  const t = e.changedTouches[0];
+  joyTouchId = t.identifier;
+  joyOrigin.x = t.clientX;
+  joyOrigin.y = t.clientY;
 
-  camera.rotation.y -= deltaX * 0.005;
-  touchX = newX;
-});
+  joystickBase.style.display = "block";
+  joystickBase.style.left = (t.clientX - 55) + "px";
+  joystickBase.style.top = (t.clientY - 55) + "px";
+  joystickStick.style.left = "30px";
+  joystickStick.style.top = "30px";
+  joyActive = true;
+}, {passive:false});
 
-document.addEventListener("touchend", () => {
-  touchX = null;
-});
+joystickZone.addEventListener("touchmove", (e) => {
+  e.preventDefault();
+  for (const t of e.changedTouches) {
+    if (t.identifier !== joyTouchId) continue;
+    let dx = t.clientX - joyOrigin.x;
+    let dy = t.clientY - joyOrigin.y;
+    let dist = Math.min(JOY_RADIUS, Math.hypot(dx, dy));
+    let angle = Math.atan2(dy, dx);
+    let sx = Math.cos(angle) * dist;
+    let sy = Math.sin(angle) * dist;
+
+    joystickStick.style.left = (30 + sx) + "px";
+    joystickStick.style.top = (30 + sy) + "px";
+
+    joyVector.x = sx / JOY_RADIUS;       // strafe
+    joyVector.y = -(sy / JOY_RADIUS);    // forward (up = positive)
+  }
+}, {passive:false});
+
+function endJoystick(e) {
+  for (const t of e.changedTouches) {
+    if (t.identifier !== joyTouchId) continue;
+    joyTouchId = null;
+    joyActive = false;
+    joyVector.x = 0;
+    joyVector.y = 0;
+    joystickBase.style.display = "none";
+  }
+}
+joystickZone.addEventListener("touchend", endJoystick, {passive:false});
+joystickZone.addEventListener("touchcancel", endJoystick, {passive:false});
+
+/* Touch look (drag anywhere in the right zone) */
+let lookTouchId = null;
+let lastLook = {x:0, y:0};
+
+lookZone.addEventListener("touchstart", (e) => {
+  e.preventDefault();
+  if (lookTouchId !== null) return;
+  const t = e.changedTouches[0];
+  lookTouchId = t.identifier;
+  lastLook.x = t.clientX;
+  lastLook.y = t.clientY;
+}, {passive:false});
+
+lookZone.addEventListener("touchmove", (e) => {
+  e.preventDefault();
+  for (const t of e.changedTouches) {
+    if (t.identifier !== lookTouchId) continue;
+    let dx = t.clientX - lastLook.x;
+    let dy = t.clientY - lastLook.y;
+    lastLook.x = t.clientX;
+    lastLook.y = t.clientY;
+
+    if (!gameOver) {
+      yaw -= dx * 0.0035;
+      pitch -= dy * 0.0035;
+      pitch = Math.max(-PITCH_LIMIT, Math.min(PITCH_LIMIT, pitch));
+    }
+  }
+}, {passive:false});
+
+function endLook(e) {
+  for (const t of e.changedTouches) {
+    if (t.identifier !== lookTouchId) continue;
+    lookTouchId = null;
+  }
+}
+lookZone.addEventListener("touchend", endLook, {passive:false});
+lookZone.addEventListener("touchcancel", endLook, {passive:false});
+
+/* Interact button (mobile) */
+interactBtn.addEventListener("touchstart", (e) => {
+  e.preventDefault();
+  interact();
+}, {passive:false});
 
 /* ================== INTERACTION ================== */
-document.addEventListener("click", interact);
-document.addEventListener("touchstart", interact);
-
 function interact() {
-  if (gameOver) return;
+  if (gameOver || !started) return;
 
   let distPool = camera.position.distanceTo(pool.position);
   let distBucket = camera.position.distanceTo(bucket.position);
@@ -208,34 +388,72 @@ function interact() {
   }
 }
 
+/* ================== MOVEMENT HELPER ================== */
+function moveCamera(forwardAmount, strafeAmount, speed) {
+  if (forwardAmount === 0 && strafeAmount === 0) return;
+
+  let dir = new THREE.Vector3();
+  camera.getWorldDirection(dir);
+  dir.y = 0;
+  dir.normalize();
+
+  let right = new THREE.Vector3();
+  right.crossVectors(dir, camera.up).normalize();
+
+  let move = new THREE.Vector3();
+  move.addScaledVector(dir, forwardAmount);
+  move.addScaledVector(right, strafeAmount);
+
+  if (move.lengthSq() > 0) {
+    move.normalize().multiplyScalar(speed);
+    camera.position.add(move);
+  }
+}
+
 /* ================== LOOP ================== */
 function animate() {
   requestAnimationFrame(animate);
 
-  if (gameOver) return;
+  if (gameOver || !started) {
+    renderer.render(scene, camera);
+    return;
+  }
+
+  /* Apply yaw/pitch every frame (keeps mouse + touch look in sync) */
+  camera.rotation.order = "YXZ";
+  camera.rotation.y = yaw;
+  camera.rotation.x = pitch;
 
   let moveSpeed = 0.08;
 
-  if (moveForward) {
-    let dir = new THREE.Vector3();
-    camera.getWorldDirection(dir);
-    dir.y = 0;
-    dir.normalize();
-    camera.position.add(dir.multiplyScalar(moveSpeed));
+  let fwd = 0, strafe = 0;
+  if (keys["w"]) fwd += 1;
+  if (keys["s"]) fwd -= 1;
+  if (keys["d"]) strafe += 1;
+  if (keys["a"]) strafe -= 1;
+
+  if (isTouchDevice) {
+    fwd += joyVector.y;
+    strafe += joyVector.x;
   }
 
-  /* Leak */
+  moveCamera(fwd, strafe, moveSpeed);
+
+  // Leak
   bucketWater -= leakRate;
 
-  /* Clamp */
-  bucketWater = Math.max(0, Math.min(bucketMax, bucketWater));
+  // Clamp
+  if (bucketWater > bucketMax) bucketWater = bucketMax;
+  if (bucketWater < 0) bucketWater = 0;
 
-  /* CUP VISUAL */
+  /* ===== CUP VISUAL ===== */
   cupWater.scale.y = Math.max(0.01, cupFill);
   cupWater.position.y = -0.2 + (cupFill * 0.2);
 
-  /* BUCKET VISUAL */
+  /* ===== BUCKET WATER VISUAL ===== */
   let fillRatio = bucketWater / bucketMax;
+  fillRatio = Math.max(0, Math.min(1, fillRatio));
+
   bucketWaterMesh.scale.y = fillRatio;
   bucketWaterMesh.position.y = -0.5 + (fillRatio * 0.5);
 
@@ -243,15 +461,18 @@ function animate() {
 
   /* LOSE */
   if (bucketWater <= 0) {
-    ui.innerText = "💀 You Lose";
+    ui.innerText = "\uD83D\uDC80 You Lose";
     gameOver = true;
+    renderer.render(scene, camera);
     return;
   }
 
   /* WIN */
   if (bucketWater >= bucketMax) {
-    ui.innerText = "🏆 Success! Bucket is Full!";
+    bucketWater = bucketMax;
+    ui.innerText = "\uD83C\uDFC6 Success! Bucket is Full!";
     gameOver = true;
+    renderer.render(scene, camera);
     return;
   }
 
@@ -264,7 +485,7 @@ function animate() {
 
 animate();
 
-/* ================== RESIZE ================== */
+/* RESIZE */
 window.addEventListener("resize", () => {
   camera.aspect = window.innerWidth/window.innerHeight;
   camera.updateProjectionMatrix();
